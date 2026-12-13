@@ -114,11 +114,14 @@ jobs:
           if [ "$TARGET" = esp32 ]; then asset=firmware.bin; else asset="firmware-$TARGET.bin"; fi
           cp "build/$TARGET/firmware.bin" "$asset"
           notes="Boot images of apps/$TAG built from ${GITHUB_SHA::7}."
+          # The job for the app's first listed target owns the tag and notes,
+          # so S3-only apps (no esp32 job) get them moved too.
+          first=$(tr -d '\r' < "apps/$TAG/supported-targets.txt" | awk 'NF { print $1; exit }')
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             # The other target's job may have created it in the meantime.
             gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes "$notes" \
               || gh release view "$TAG" >/dev/null
-          elif [ "$TARGET" = esp32 ]; then
+          elif [ "$TARGET" = "$first" ]; then
             # One job only, so the jobs don't race: move the release's tag to
             # the commit these images were built from.
             gh release edit "$TAG" --notes "$notes"
