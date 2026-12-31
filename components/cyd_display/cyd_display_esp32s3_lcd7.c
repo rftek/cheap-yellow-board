@@ -1,9 +1,15 @@
-/* The Waveshare ESP32-S3-Touch-LCD-7 backend of cyd_display: an 800x480
-   RGB panel with its frame buffer in PSRAM, GT911 capacitive touch, and a
-   CH422G I2C expander that switches the backlight and resets the touch
-   controller. Pins, panel timings and the expander and touch reset
-   sequence follow Waveshare's ESP-IDF demo (examples/ESP-IDF/09_lvgl_v9_demo
-   in waveshareteam/ESP32-S3-Touch-LCD-7). */
+/* The backend of cyd_display for two Waveshare boards, told apart at
+   startup so one esp32s3 image runs on both:
+   - ESP32-S3-Touch-LCD-7: 800x480 panel, CH422G I2C expander.
+   - ESP32-S3-Touch-LCD-7B: 1024x600 panel, another I2C expander that also
+     dims the backlight. Apps are laid out for 800x480 at compile time, so
+     they get a window of that size in the middle, with a black border.
+   Both have an RGB panel with its frame buffer in PSRAM and GT911 capacitive
+   touch, on the same pins. The expander switches the backlight and resets
+   the touch controller. Pins, panel timings and the expander and touch reset
+   sequence follow Waveshare's ESP-IDF demos (09_lvgl_v9_demo in
+   waveshareteam/ESP32-S3-Touch-LCD-7; 06_LCD and 15_LVGL_SLIDER in
+   waveshareteam/ESP32-S3-Touch-LCD-7B). */
 
 #include "cyd_display.h"
 
@@ -19,32 +25,42 @@
 #include "nvs.h"
 #include "nvs_flash.h"
 
-#define LCD_PIXEL_CLOCK_HZ (16 * 1000 * 1000)
 #define LCD_BOUNCE_LINES 10
 #define LCD_PIN_VSYNC GPIO_NUM_3
 #define LCD_PIN_HSYNC GPIO_NUM_46
 #define LCD_PIN_DE GPIO_NUM_5
 #define LCD_PIN_PCLK GPIO_NUM_7
 
-/* The I2C bus is shared by the CH422G, the GT911 and the I2C connector. */
+/* The I2C bus is shared by the expander, the GT911 and the I2C connector. */
 #define I2C_PIN_SDA GPIO_NUM_8
 #define I2C_PIN_SCL GPIO_NUM_9
 #define I2C_SPEED_HZ 400000
 #define I2C_TIMEOUT_MS 100
 
-/* CH422G: a byte written to the mode address makes EXIO0-7 outputs; the
+/* LCD-7, CH422G: a byte written to the mode address makes EXIO0-7 outputs; the
    levels of all eight are then written as one byte to the output address. */
 #define CH422G_MODE_ADDRESS 0x24
 #define CH422G_MODE_OUTPUT 0x01
 #define CH422G_OUTPUT_ADDRESS 0x38
+/* LCD-7B: the expander answers at 0x24 only and takes a register number,
+   then its value. */
+#define EXPANDER_7B_ADDRESS 0x24
+#define EXPANDER_7B_MODE 0x02      /* one bit per EXIO, 1 for output */
+#define EXPANDER_7B_OUTPUT 0x03    /* the levels of EXIO0-7 */
+#define EXPANDER_7B_BACKLIGHT 0x05 /* PWM, inverted: 0 is full brightness */
+#define DETECT_TRIES 5
+#define DETECT_RETRY_MS 10
 #define EXIO_TOUCH_RESET (1 << 1)   /* low holds the GT911 in reset */
 #define EXIO_BACKLIGHT (1 << 2)
-#define EXIO3 (1 << 3)              /* undocumented; high, as in the demo */
+#define EXIO3 (1 << 3)              /* LCD-7B: panel reset; high on both, as in the demos */
 #define EXIO_SD_CS (1 << 4)         /* high leaves the TF card deselected */
 #define EXIO_CAN_SELECT (1 << 5)    /* high: the native USB port is wired to CAN */
 /* Levels kept on every write. EXIO5 stays high, its pulled-up default, so
-   driving the expander doesn't move the native USB port over from CAN. */
-#define EXIO_KEEP (EXIO3 | EXIO_SD_CS | EXIO_CAN_SELECT)
+   driving the expander doesn't move the native USB port over from CAN. On
+   the LCD-7B every other pin is high too, as in the demo: EXIO6 powers the
+   panel. */
+#define EXIO_KEEP_LCD7 (EXIO3 | EXIO_SD_CS | EXIO_CAN_SELECT)
+#define EXIO_KEEP_LCD7B ((uint8_t)~(EXIO_TOUCH_RESET | EXIO_BACKLIGHT))
 
 /* GT911 at 0x5D: its INT pin is held low while it leaves reset. */
 #define TOUCH_PIN_INT GPIO_NUM_4
@@ -61,13 +77,57 @@ _Static_assert(GT911_MAX_POINTS <= CYD_TOUCH_MAX_FINGERS, "a report must fit cyd
 /* Rows per esp_lcd_panel_draw_bitmap call in cyd_backend_fill_rect. */
 #define FILL_ROWS 8
 
+typedef struct {
+    const char *id;
+    uint8_t exio_keep;
+    esp_lcd_rgb_timing_t timings; /* h_res x v_res is the whole panel */
+} board_t;
+
+static const board_t board_lcd7 = {
+    .id = "esp32s3-lcd7",
+    .exio_keep = EXIO_KEEP_LCD7,
+    .timings = {
+        .pclk_hz = 16 * 1000 * 1000,
+        .h_res = 800,
+        .v_res = 480,
+        .hsync_pulse_width = 4,
+        .hsync_back_porch = 8,
+        .hsync_front_porch = 8,
+        .vsync_pulse_width = 4,
+        .vsync_back_porch = 8,
+        .vsync_front_porch = 8,
+        .flags.pclk_active_neg = 1,
+    },
+};
+
+static const board_t board_lcd7b = {
+    .id = "esp32s3-lcd7b",
+    .exio_keep = EXIO_KEEP_LCD7B,
+    .timings = {
+        .pclk_hz = 30 * 1000 * 1000,
+        .h_res = 1024,
+        .v_res = 600,
+        .hsync_pulse_width = 162,
+        .hsync_back_porch = 152,
+        .hsync_front_porch = 48,
+        .vsync_pulse_width = 45,
+        .vsync_back_porch = 13,
+        .vsync_front_porch = 3,
+        .flags.pclk_active_neg = 1,
+    },
+};
+
 static const char *TAG = "cyd_display";
+static const board_t *board = &board_lcd7; /* set by board_detect */
+/* Where the CYD_LCD_WIDTH x CYD_LCD_HEIGHT window starts on the panel. */
+static int window_x;
+static int window_y;
 static esp_lcd_panel_handle_t panel;
 static i2c_master_bus_handle_t i2c_bus;
-static i2c_master_dev_handle_t expander_mode;
-static i2c_master_dev_handle_t expander_output;
+static i2c_master_dev_handle_t expander_mode;   /* CH422G only */
+static i2c_master_dev_handle_t expander_output; /* either board's expander */
 static i2c_master_dev_handle_t gt911;
-static uint8_t expander_levels = EXIO_KEEP;
+static uint8_t expander_levels;
 static QueueHandle_t touch_queue;
 static int brightness = CYD_BRIGHTNESS_MAX;
 static bool touch_down;
@@ -76,7 +136,7 @@ static uint16_t fill_line[CYD_LCD_WIDTH * FILL_ROWS];
 
 const char *cyd_board_id(void)
 {
-    return CYD_BOARD_ID;
+    return board->id;
 }
 
 bool cyd_touch_is_capacitive(void)
@@ -100,6 +160,8 @@ esp_err_t cyd_backend_fill_rect(int x, int y, int width, int height, uint16_t co
     for (int i = 0; i < width * rows; ++i) {
         fill_line[i] = color;
     }
+    x += window_x;
+    y += window_y;
     for (int row = 0; row < height; row += rows) {
         int count = height - row < rows ? height - row : rows;
         ESP_RETURN_ON_ERROR(esp_lcd_panel_draw_bitmap(panel, x, y + row, x + width,
@@ -112,12 +174,23 @@ esp_err_t cyd_backend_fill_rect(int x, int y, int width, int height, uint16_t co
 esp_err_t cyd_backend_blit(int x, int y, int width, int height, const uint16_t *pixels)
 {
     /* Copies into the PSRAM frame buffer; the panel scans it out itself. */
+    x += window_x;
+    y += window_y;
     return esp_lcd_panel_draw_bitmap(panel, x, y, x + width, y + height, pixels);
+}
+
+static esp_err_t expander_7b_write(uint8_t reg, uint8_t value)
+{
+    uint8_t command[2] = {reg, value};
+    return i2c_master_transmit(expander_output, command, sizeof(command), I2C_TIMEOUT_MS);
 }
 
 static esp_err_t expander_write(uint8_t levels)
 {
     expander_levels = levels;
+    if (board == &board_lcd7b) {
+        return expander_7b_write(EXPANDER_7B_OUTPUT, levels);
+    }
     return i2c_master_transmit(expander_output, &levels, 1, I2C_TIMEOUT_MS);
 }
 
@@ -129,6 +202,49 @@ static esp_err_t i2c_add(uint16_t address, i2c_master_dev_handle_t *device)
         .scl_speed_hz = I2C_SPEED_HZ,
     };
     return i2c_master_bus_add_device(i2c_bus, &config, device);
+}
+
+/* Finds out which board this is. Both answer at 0x24, but only the CH422G
+   takes output levels at 0x38, so a board that doesn't answer there can't be
+   an LCD-7. A probe sends the address alone and changes nothing. An I2C
+   module at 0x38 on an LCD-7B's connector would make it look like an LCD-7. */
+static esp_err_t board_detect(void)
+{
+    bool found = false;
+    for (int i = 0; i < DETECT_TRIES; ++i) {
+        if (i > 0) {
+            esp_rom_delay_us(DETECT_RETRY_MS * 1000);
+        }
+        if (i2c_master_probe(i2c_bus, CH422G_OUTPUT_ADDRESS, I2C_TIMEOUT_MS) == ESP_OK) {
+            board = &board_lcd7;
+            found = true;
+            break;
+        }
+        if (i2c_master_probe(i2c_bus, EXPANDER_7B_ADDRESS, I2C_TIMEOUT_MS) == ESP_OK) {
+            board = &board_lcd7b;
+            found = true;
+        }
+    }
+    ESP_RETURN_ON_FALSE(found, ESP_ERR_NOT_FOUND, TAG, "no I/O expander answers");
+    window_x = ((int)board->timings.h_res - CYD_LCD_WIDTH) / 2;
+    window_y = ((int)board->timings.v_res - CYD_LCD_HEIGHT) / 2;
+    ESP_LOGI(TAG, "Board %s, %ux%u panel", board->id, (unsigned)board->timings.h_res,
+             (unsigned)board->timings.v_res);
+    return ESP_OK;
+}
+
+/* Makes all of the expander's pins outputs. */
+static esp_err_t expander_init(void)
+{
+    if (board == &board_lcd7b) {
+        ESP_RETURN_ON_ERROR(i2c_add(EXPANDER_7B_ADDRESS, &expander_output), TAG,
+                            "add expander");
+        return expander_7b_write(EXPANDER_7B_MODE, 0xFF);
+    }
+    ESP_RETURN_ON_ERROR(i2c_add(CH422G_MODE_ADDRESS, &expander_mode), TAG, "add CH422G");
+    ESP_RETURN_ON_ERROR(i2c_add(CH422G_OUTPUT_ADDRESS, &expander_output), TAG, "add CH422G");
+    uint8_t mode = CH422G_MODE_OUTPUT;
+    return i2c_master_transmit(expander_mode, &mode, 1, I2C_TIMEOUT_MS);
 }
 
 /* Brings up the I2C bus, the expander (backlight off) and the GT911, once. */
@@ -146,24 +262,21 @@ static esp_err_t board_init(void)
         .flags.enable_internal_pullup = true,
     };
     ESP_RETURN_ON_ERROR(i2c_new_master_bus(&bus_config, &i2c_bus), TAG, "create I2C bus");
-    ESP_RETURN_ON_ERROR(i2c_add(CH422G_MODE_ADDRESS, &expander_mode), TAG, "add CH422G");
-    ESP_RETURN_ON_ERROR(i2c_add(CH422G_OUTPUT_ADDRESS, &expander_output), TAG, "add CH422G");
-    uint8_t mode = CH422G_MODE_OUTPUT;
-    ESP_RETURN_ON_ERROR(i2c_master_transmit(expander_mode, &mode, 1, I2C_TIMEOUT_MS), TAG,
-                        "set CH422G to outputs");
+    ESP_RETURN_ON_ERROR(board_detect(), TAG, "detect the board");
+    ESP_RETURN_ON_ERROR(expander_init(), TAG, "set the expander to outputs");
 
-    /* GT911 reset, as in the demo: INT low while reset is released selects
+    /* GT911 reset, as in the demos: INT low while reset is released selects
        address 0x5D. */
     gpio_config_t int_config = {
         .pin_bit_mask = 1ULL << TOUCH_PIN_INT,
         .mode = GPIO_MODE_OUTPUT,
     };
     ESP_RETURN_ON_ERROR(gpio_config(&int_config), TAG, "configure touch INT");
-    ESP_RETURN_ON_ERROR(expander_write(EXIO_KEEP), TAG, "hold touch in reset");
+    ESP_RETURN_ON_ERROR(expander_write(board->exio_keep), TAG, "hold touch in reset");
     esp_rom_delay_us(100 * 1000);
     ESP_RETURN_ON_ERROR(gpio_set_level(TOUCH_PIN_INT, 0), TAG, "set touch INT low");
     esp_rom_delay_us(100 * 1000);
-    ESP_RETURN_ON_ERROR(expander_write(EXIO_KEEP | EXIO_TOUCH_RESET), TAG,
+    ESP_RETURN_ON_ERROR(expander_write(board->exio_keep | EXIO_TOUCH_RESET), TAG,
                         "release touch reset");
     esp_rom_delay_us(200 * 1000);
     /* The GT911 drives INT from here on; it is polled, so leave it an input. */
@@ -189,9 +302,14 @@ esp_err_t cyd_set_brightness(int percent)
     if (percent > CYD_BRIGHTNESS_MAX) {
         percent = CYD_BRIGHTNESS_MAX;
     }
-    /* The backlight here is only switched on or off (EXIO2), so the level is
-       kept for the launcher's setting but doesn't dim the panel. */
     brightness = percent;
+    if (board == &board_lcd7b && expander_output != NULL) {
+        /* CYD_BRIGHTNESS_MIN keeps this below the 97% duty where Waveshare
+           stops, so that the panel never goes dark. */
+        return expander_7b_write(EXPANDER_7B_BACKLIGHT, (uint8_t)((100 - percent) * 255 / 100));
+    }
+    /* The LCD-7's backlight is only switched on or off (EXIO2), so the level
+       is kept for the launcher's setting but doesn't dim the panel. */
     return ESP_OK;
 }
 
@@ -220,23 +338,12 @@ esp_err_t cyd_display_init(void)
 
     esp_lcd_rgb_panel_config_t config = {
         .clk_src = LCD_CLK_SRC_DEFAULT,
-        .timings = {
-            .pclk_hz = LCD_PIXEL_CLOCK_HZ,
-            .h_res = CYD_LCD_WIDTH,
-            .v_res = CYD_LCD_HEIGHT,
-            .hsync_pulse_width = 4,
-            .hsync_back_porch = 8,
-            .hsync_front_porch = 8,
-            .vsync_pulse_width = 4,
-            .vsync_back_porch = 8,
-            .vsync_front_porch = 8,
-            .flags.pclk_active_neg = 1,
-        },
+        .timings = board->timings,
         .data_width = 16,
         .in_color_format = LCD_COLOR_FMT_RGB565,
         .out_color_format = LCD_COLOR_FMT_RGB565,
         .num_fbs = 1,
-        .bounce_buffer_size_px = CYD_LCD_WIDTH * LCD_BOUNCE_LINES,
+        .bounce_buffer_size_px = board->timings.h_res * LCD_BOUNCE_LINES,
         .dma_burst_size = 64,
         .hsync_gpio_num = LCD_PIN_HSYNC,
         .vsync_gpio_num = LCD_PIN_VSYNC,
@@ -253,11 +360,12 @@ esp_err_t cyd_display_init(void)
     };
     ESP_RETURN_ON_ERROR(esp_lcd_new_rgb_panel(&config, &panel), TAG, "create RGB panel");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_init(panel), TAG, "initialize RGB panel");
+    /* The border around the window is never drawn: the frame buffer starts
+       out zeroed, which is black. */
     ESP_RETURN_ON_ERROR(cyd_fill_rect(0, 0, CYD_LCD_WIDTH, CYD_LCD_HEIGHT, CYD_COLOR_BLACK),
                         TAG, "clear display");
-    ESP_RETURN_ON_ERROR(expander_write(expander_levels | EXIO_BACKLIGHT), TAG,
-                        "turn on backlight");
-    return cyd_set_brightness(saved_brightness());
+    ESP_RETURN_ON_ERROR(cyd_set_brightness(saved_brightness()), TAG, "set brightness");
+    return expander_write(expander_levels | EXIO_BACKLIGHT);
 }
 
 static esp_err_t gt911_read(uint16_t reg, uint8_t *data, size_t size)
@@ -282,7 +390,8 @@ typedef struct {
 } touch_report_t;
 
 /* Takes the GT911's latest report into *report and returns true, if it has
-   a new one. The first finger is kept for cyd_touch_read. */
+   a new one. Fingers on the border around the window are left out, as if
+   they had left the screen. The first finger is kept for cyd_touch_read. */
 static bool touch_take_report(touch_report_t *report)
 {
     uint8_t status;
@@ -296,13 +405,18 @@ static bool touch_take_report(touch_report_t *report)
         gt911_read(GT911_POINT1, data, (size_t)count * GT911_POINT_SIZE) == ESP_OK) {
         for (int i = 0; i < count; ++i) {
             const uint8_t *entry = data + i * GT911_POINT_SIZE;
-            cyd_touch_point_t *point = &report->points[i];
-            report->ids[i] = entry[0];
-            point->raw_x = (uint16_t)(entry[1] | (entry[2] << 8));
-            point->raw_y = (uint16_t)(entry[3] | (entry[4] << 8));
+            int x = (entry[1] | (entry[2] << 8)) - window_x;
+            int y = (entry[3] | (entry[4] << 8)) - window_y;
+            if (board == &board_lcd7b &&
+                (x < 0 || x >= CYD_LCD_WIDTH || y < 0 || y >= CYD_LCD_HEIGHT)) {
+                continue;
+            }
+            cyd_touch_point_t *point = &report->points[report->count];
+            report->ids[report->count++] = entry[0];
+            point->raw_x = (uint16_t)x;
+            point->raw_y = (uint16_t)y;
             cyd_touch_map(NULL, point->raw_x, point->raw_y, &point->x, &point->y);
         }
-        report->count = count;
     }
     gt911_clear_status();
     touch_down = report->count > 0;
@@ -389,7 +503,7 @@ esp_err_t cyd_touch_start(QueueHandle_t *queue)
     return ESP_OK;
 }
 
-/* The GT911 reports display coordinates, so there is nothing to calibrate:
+/* The GT911 reports panel coordinates, so there is nothing to calibrate:
    the calibration is the identity, and setting or saving one does nothing. */
 void cyd_touch_default_calibration(cyd_touch_calibration_t *calibration)
 {

@@ -136,7 +136,7 @@ $pio = "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe"
 & $pio run -e esp32
 ```
 
-The launcher builds the same way from `launcher`. `-e esp32` builds for the CYD, and it's the default, so plain `pio run` does the same. `-e esp32s3` builds for the Waveshare ESP32-S3-Touch-LCD-7, for the apps that list `esp32s3` in `supported-targets.txt`.
+The launcher builds the same way from `launcher`. `-e esp32` builds for the CYD, and it's the default, so plain `pio run` does the same. `-e esp32s3` builds for the Waveshare ESP32-S3-Touch-LCD-7 and -7B (one image runs on both), for the apps that list `esp32s3` in `supported-targets.txt`.
 
 What to expect:
 
@@ -164,6 +164,17 @@ Do this once per board. Don't run `erase_flash`: it would also wipe the image sl
 ```powershell
 & $py $esptool --chip esp32 -p COM11 -b 230400 write_flash 0x10000 "$L\firmware.bin"
 ```
+
+For a Waveshare ESP32-S3-Touch-LCD-7 or -7B, build the launcher with `-e esp32s3`, set the board's UART switch to UART1, and write the same four files. The bootloader goes to `0x0` there instead of `0x1000`. This replaces the firmware the board came with.
+
+```powershell
+$L = "$env:USERPROFILE\.platformio\cyd-launcher-build\esp32s3"
+& $py $esptool --chip esp32s3 -p COM13 -b 230400 write_flash `
+    0x0 "$L\bootloader.bin" 0x8000 "$L\partitions.bin" `
+    0xd000 "$L\ota_data_initial.bin" 0x10000 "$L\firmware.bin"
+```
+
+On these boards the image slots are at `0x210000` (slot A) and `0x610000` (slot B).
 
 Power-cycle the board. The launcher joins your Wi-Fi, lists every application in the app catalog that has a published build, and downloads the one you tap into one of its two slots. To watch the serial log:
 

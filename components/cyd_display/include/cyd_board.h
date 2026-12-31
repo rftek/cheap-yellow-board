@@ -15,8 +15,9 @@
 #define CYD_FONT_SCALE 3
 #define CYD_FONT_SMOOTH 0
 #elif CONFIG_IDF_TARGET_ESP32S3
-/* Waveshare ESP32-S3-Touch-LCD-7: 800x480 RGB panel and GT911. */
-#define CYD_BOARD_ID "esp32s3-lcd7"
+/* Waveshare ESP32-S3-Touch-LCD-7 (800x480) and -7B (1024x600), RGB panels
+   with GT911 touch. One image runs on both: the board is detected at startup
+   (cyd_board_id), and the 7B shows this size as a window in the middle. */
 #define CYD_LCD_WIDTH 800
 #define CYD_LCD_HEIGHT 480
 /* 26 columns x 12 rows at 5x: 40-pixel rows, about 7.5 mm, are easy to tap. */

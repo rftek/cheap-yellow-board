@@ -27,7 +27,7 @@ Applications for the ESP32 Cheap Yellow Display (CYD, ESP32-2432S028R), written 
 | [apps/wifi_checker](apps/wifi_checker) | Wi-Fi, Bluetooth LE and LAN scanner | esp32, esp32s3 |
 | [apps/xbox_controller](apps/xbox_controller) | Xbox controller test over Bluetooth | esp32, esp32s3 |
 
-Each app folder has its own README describing what the app does and how it is put together. `esp32` is the CYD; `esp32s3` is the Waveshare ESP32-S3-Touch-LCD-7. An app lists the targets it supports in its `supported-targets.txt`, and CI builds only those.
+Each app folder has its own README describing what the app does and how it is put together. `esp32` is the CYD; `esp32s3` is the Waveshare ESP32-S3-Touch-LCD-7 and ESP32-S3-Touch-LCD-7B, which run [the same image](#hardware). An app lists the targets it supports in its `supported-targets.txt`, and CI builds only those.
 
 ## The launcher
 
@@ -99,4 +99,14 @@ The `bruce` branch is a separate import of the [Bruce](https://github.com/BruceD
 
 ## Hardware
 
-Display and touch pins are listed in the [launcher README](launcher/README.md#hardware), following the [board documentation](https://github.com/witnessmenow/ESP32-Cheap-Yellow-Display).
+The two Waveshare ESP32-S3 boards share one image: `components/cyd_display` finds out at startup which one it is on.
+
+| | ESP32-S3-Touch-LCD-7 | ESP32-S3-Touch-LCD-7B |
+|---|---|---|
+| Panel | 800x480 | 1024x600; apps run in an 800x480 window in the middle, with a black border |
+| Brightness | On or off only | Dimmed by the launcher's brightness setting |
+| Tested on hardware | Yes | Display, touch, brightness and Wi-Fi with the launcher and `screen_check` (2026-12-31); not the SD card or a DAC |
+
+The boards are told apart by their I2C I/O expander: only the LCD-7's answers at address 0x38. Don't connect an I2C module that uses 0x38 (such as an AHT20) to the 7B, or it is taken for an LCD-7.
+
+CYD display and touch pins are listed in the [launcher README](launcher/README.md#hardware), following the [board documentation](https://github.com/witnessmenow/ESP32-Cheap-Yellow-Display).

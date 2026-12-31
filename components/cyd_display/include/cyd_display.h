@@ -61,7 +61,9 @@ int cyd_text_columns(void);
 int cyd_text_rows(void);
 int cyd_font_scale(void);
 
-/* Which board this build is for ("esp32-cyd") and its chip target ("esp32"). */
+/* Which board this is ("esp32-cyd", "esp32s3-lcd7" or "esp32s3-lcd7b") and
+   its chip target ("esp32"). The two S3 boards run the same image and are
+   told apart by cyd_display_init; before it, this says "esp32s3-lcd7". */
 const char *cyd_board_id(void);
 const char *cyd_board_target(void);
 
@@ -75,14 +77,15 @@ bool cyd_has_psram(void);
 esp_err_t cyd_display_init(void);
 
 /* Selects (true) or releases the board's microSD card. On the Waveshare S3
-   board the card's chip select is pin EXIO4 of the I/O expander, which an
+   boards the card's chip select is pin EXIO4 of the I/O expander, which an
    SPI driver can't toggle: select the card once and mount it over SPI
    (MOSI 11, MISO 13, SCK 12) with no CS pin (SDSPI_SLOT_NO_CS), as
    Waveshare's example does. ESP_ERR_NOT_SUPPORTED on the CYD, whose card
    has an ordinary GPIO chip select. Call after cyd_display_init. */
 esp_err_t cyd_sd_select(bool selected);
 
-/* Sets the backlight, clamped to CYD_BRIGHTNESS_MIN..MAX; does not save it. */
+/* Sets the backlight, clamped to CYD_BRIGHTNESS_MIN..MAX; does not save it.
+   The ESP32-S3-Touch-LCD-7 can't dim: there it only keeps the level. */
 esp_err_t cyd_set_brightness(int percent);
 int cyd_get_brightness(void);
 

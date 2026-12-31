@@ -1,6 +1,6 @@
 # ESP32 CYD applications (monorepo)
 
-- PlatformIO projects in native ESP-IDF C for the ESP32 Cheap Yellow Display (`esp32`) and the Waveshare ESP32-S3-Touch-LCD-7 (`esp32s3`).
+- PlatformIO projects in native ESP-IDF C for the ESP32 Cheap Yellow Display (`esp32`) and the Waveshare ESP32-S3-Touch-LCD-7 and -7B (`esp32s3`: one image, the board is detected at startup in `cyd_display`).
 - Every app is a self-contained folder `apps/<name>/` with `platformio.ini` (`[env:esp32]`, `[env:esp32s3]`), `supported-targets.txt`, `sdkconfig.defaults*` and `main/`. Build from inside the folder: `cd apps/<name>` then `pio run -e esp32`.
 - `project(...)` in an app's `CMakeLists.txt` must equal its folder name; the release tag and the catalog entry use that name.
 - `launcher/` is the boot menu (project `cyd_launcher`) with a custom second-stage bootloader in `launcher/bootloader_components`.
