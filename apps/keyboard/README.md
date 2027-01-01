@@ -159,6 +159,10 @@ The first build downloads `espressif/mdns` through the ESP-IDF component manager
 
 The version is in [`version.txt`](version.txt) and in the image's app description, where the launcher reads it. Every change to this app bumps it and adds an entry here, newest first; the [root README](../../README.md#versions) explains when to bump MAJOR or MINOR.
 
+### 1.1 (2027-01-01)
+
+- A **SCALE** button: pick a root and MAJOR, MINOR, DORIAN or BLUES. The scale's keys are marked, and the others dim and go silent, or play too if you set OTHER KEYS. See [Scale](#scale). The octave buttons are now OC- and OC+, to make room.
+
 ### 1.0 (2026-11-15)
 
 - First numbered version. A two-octave touch keyboard across C1 to C8 with 23 styles, eight-note polyphony, a sustain pedal, a loop recorder with overdub and undo, per-style filter, EQ and level, and output to an AirPlay speaker.
