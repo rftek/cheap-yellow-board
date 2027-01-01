@@ -26,7 +26,7 @@ Both screens have the same header:
 | **DRUM / LIVE / ROLL / SYN / KEYS** | The screen button: goes round keys → drums → LIVE → Piano Roll → SYNTH → keys, at once. Sounds keep playing; keys held when you leave are lifted. |
 | **MENU** | That screen's settings, as in its own app: kits, styles, export and the drum loop length on the drums side; voices, quantize and the keyboard loop length on the keys side. Wi-Fi, the speaker, volume and the AirPlay delay are shared, so they can be set from either. |
 
-Everything else works as in [DrumLoop](../drumloop/README.md) and [Keyboard](../keyboard/README.md): eight pads and a 16-step grid (hold a step to double it, hold a track label for its filter, EQ and level), hold Style for a keyboard style's filter, EQ and level, 25 keys that move across seven octaves (OCT - / OCT + and a tappable octave map), a sustain pedal, seven voices in 23 styles, kits from an SD card, and EXPORT (which renders the drums only).
+Everything else works as in [DrumLoop](../drumloop/README.md) and [Keyboard](../keyboard/README.md): eight pads and a 16-step grid (hold a step to double it, hold a track label for its filter, EQ and level), hold Style for a keyboard style's filter, EQ and level, 25 keys that move across seven octaves (OC- / OC+ and a tappable octave map), a SCALE button (major, minor, Dorian or blues on any root; the Piano Roll's grid and key column still take every note), a sustain pedal, seven voices in 23 styles, kits from an SD card, and EXPORT (which renders the drums only).
 
 The drum loop runs 1 to 16 bars and the keyboard loop 1 to 8. Both start together at bar 1, so with power-of-two lengths they stay in step.
 
@@ -193,6 +193,10 @@ pio run -e esp32s3
 The image goes in a launcher slot, like the other apps.
 
 ## Changelog
+
+### 1.9 (2027-01-01)
+
+- KEYS has a **SCALE** button: pick a root and MAJOR, MINOR, DORIAN or BLUES. The scale's keys are marked, and the others dim and go silent, or play too if you set OTHER KEYS. See [Keyboard](../keyboard/README.md#scale). The octave buttons are now OC- and OC+, to make room.
 
 ### 1.8 (2026-11-17)
 

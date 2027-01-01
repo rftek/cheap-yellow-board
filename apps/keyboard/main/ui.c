@@ -2,7 +2,7 @@
 
      row 0       transport: PLAY/STOP, REC, BPM - 120 +, MET, MENU
      row 1       sound: VOICE (piano, organ, ...), its STYLE, UNDO, SUS (sustain)
-     row 2       OCT -, a map of all 7 octaves (tap to jump), OCT +
+     row 2       OC-, a map of all 7 octaves (tap to jump), OC+, SCALE
      row 3       the loop: length, the bar and beat the speaker is on, notes
      strip       loop progress, as heard
      the rest    25 keys, C to C two octaves up, each with its note name
@@ -10,7 +10,8 @@
    Keys are played from the touch task (on_fingers), which sends each note
    to the audio task at once; this task only draws. A key lights in the
    voice's color under a finger, and in blue while the loop plays it, at
-   the moment the speaker does. */
+   the moment the speaker does. With a scale picked (SCALE), its keys are
+   marked and the others are dim and, unless set to play too, silent. */
 
 #include "ui.h"
 
@@ -52,10 +53,10 @@ _Static_assert(CYD_LCD_WIDTH == 800 && CYD_TEXT_ROWS == 12,
 #define HIGHEST_BASE (HIGHEST_NOTE - 24) /* C6, so the top key is C8 */
 #define DEFAULT_BASE 48 /* C3 to C5 */
 
-/* The octave map in row 2: every white key of C1-C8 nine pixels wide. */
+/* The octave map in row 2: every white key of C1-C8 eight pixels wide. */
 #define MAP_WHITES 50 /* 7 octaves of 7, and the top C */
-#define MAP_KEY_WIDTH 9
-#define MAP_X 165
+#define MAP_KEY_WIDTH 8
+#define MAP_X 100
 #define MAP_Y (2 * FH + 3)
 #define MAP_HEIGHT (FH - 12)
 #define MAP_BLACK_WIDTH 5
@@ -74,6 +75,7 @@ _Static_assert(CYD_LCD_WIDTH == 800 && CYD_TEXT_ROWS == 12,
 
 #define COLOR_WHITE_KEY CYD_COLOR_WHITE
 #define COLOR_BLACK_KEY 0x18E3
+#define COLOR_WHITE_KEY_OUT 0x6B4D /* a white key outside the scale */
 #define COLOR_PLAYING 0x0560
 #define COLOR_PROGRESS_BACK 0x2104
 
@@ -95,9 +97,10 @@ static const span_t VOICE_SPAN = {0, 6};
 static const span_t STYLE_SPAN = {7, 10};
 static const span_t UNDO_SPAN = {18, 4};
 static const span_t SUS_SPAN = {23, 3};
-/* Row 2, with the octave map between the buttons. */
-static const span_t OCTAVE_DOWN_SPAN = {0, 5};
-static const span_t OCTAVE_UP_SPAN = {21, 5};
+/* Row 2, with the octave map between the octave buttons. */
+static const span_t OCTAVE_DOWN_SPAN = {0, 3};
+static const span_t OCTAVE_UP_SPAN = {17, 3};
+static const span_t SCALE_SPAN = {21, 5};
 
 #define TOAST_MS 2500
 
@@ -147,6 +150,39 @@ static uint16_t drawn_progress_color;
 #define KEY_LOOP 2
 #define KEY_NOT_DRAWN 0xFF
 
+/* ---- Scale ---------------------------------------------------------------- */
+
+typedef struct {
+    const char *name;
+    const char *label; /* for the SCALE button, after the root */
+    uint16_t notes;    /* bit n: the note n semitones above the root */
+} scale_t;
+
+#define N(semitones) (1u << (semitones))
+#define ALL_NOTES 0 /* no scale: every key plays, unmarked */
+static const scale_t scales[] = {
+    [ALL_NOTES] = {"ALL NOTES", "", 0xFFF},
+    {"MAJOR", "MAJ", N(0) | N(2) | N(4) | N(5) | N(7) | N(9) | N(11)},
+    {"MINOR", "MIN", N(0) | N(2) | N(3) | N(5) | N(7) | N(8) | N(10)},
+    {"DORIAN", "DOR", N(0) | N(2) | N(3) | N(5) | N(7) | N(9) | N(10)},
+    {"BLUES", "BLU", N(0) | N(3) | N(5) | N(6) | N(7) | N(10)},
+};
+#undef N
+#define SCALES ((int)(sizeof(scales) / sizeof(scales[0])))
+
+static const char *const note_names[12] = {"C", "C#", "D", "D#", "E", "F",
+                                           "F#", "G", "G#", "A", "A#", "B"};
+
+/* Read by the touch task too, but changed only while the keys aren't live. */
+static volatile int scale = ALL_NOTES;
+static volatile int scale_root; /* 0 to 11, from C */
+static volatile bool others_play; /* keys outside the scale sound too */
+
+static bool in_scale(int note)
+{
+    return (scales[scale].notes >> ((note + 12 - scale_root) % 12)) & 1;
+}
+
 /* ---- Keys ----------------------------------------------------------------- */
 
 static void layout_keys(void)
@@ -195,7 +231,7 @@ static int key_at(int x, int y)
 
 typedef struct {
     bool down;
-    int8_t key; /* NO_KEY between keys, IGNORED if it came down elsewhere */
+    int8_t key; /* NO_KEY between keys or on a silent one, IGNORED if it came down elsewhere */
     uint8_t note;
     uint8_t instrument;
 } finger_t;
@@ -226,7 +262,8 @@ static void finger_lift(finger_t *finger)
 
 /* Called with every report from the panel: a new finger on a key plays
    it, a finger sliding onto another key moves the note there, and a
-   lifted finger ends its note. */
+   lifted finger ends its note. A key outside the scale is silent, but a
+   finger that came down on it can still slide to one that plays. */
 static void on_fingers(const cyd_touch_fingers_t *report, void *context)
 {
     (void)context;
@@ -240,11 +277,13 @@ static void on_fingers(const cyd_touch_fingers_t *report, void *context)
     for (int i = 0; i < report->count; ++i) {
         int id = report->ids[i] % MAX_FINGER_IDS;
         finger_t *finger = &fingers[id];
-        int key = key_at(report->points[i].x, report->points[i].y);
+        int touched = key_at(report->points[i].x, report->points[i].y);
+        bool silent = touched != NO_KEY && !others_play && !in_scale(base_note + touched);
+        int key = silent ? NO_KEY : touched;
         seen[id] = true;
         if (!finger->down) {
             finger->down = true;
-            if (key == NO_KEY) {
+            if (touched == NO_KEY) {
                 finger->key = IGNORED;
             } else {
                 finger_press(finger, key);
@@ -365,10 +404,17 @@ static void refresh_sound(const looper_state_t *state)
     clear_row(&row);
     bool can_down = base_note > LOWEST_BASE;
     bool can_up = base_note < HIGHEST_BASE;
-    put_span(&row, OCTAVE_DOWN_SPAN, "OCT -", can_down ? CYD_COLOR_WHITE : CYD_COLOR_GRAY,
+    put_span(&row, OCTAVE_DOWN_SPAN, "OC-", can_down ? CYD_COLOR_WHITE : CYD_COLOR_GRAY,
              can_down ? CYD_COLOR_BUTTON : CYD_COLOR_BUTTON_DISABLED);
-    put_span(&row, OCTAVE_UP_SPAN, "OCT +", can_up ? CYD_COLOR_WHITE : CYD_COLOR_GRAY,
+    put_span(&row, OCTAVE_UP_SPAN, "OC+", can_up ? CYD_COLOR_WHITE : CYD_COLOR_GRAY,
              can_up ? CYD_COLOR_BUTTON : CYD_COLOR_BUTTON_DISABLED);
+    if (scale == ALL_NOTES) {
+        put_span(&row, SCALE_SPAN, "SCALE", CYD_COLOR_WHITE, CYD_COLOR_BUTTON);
+    } else {
+        char label[8]; /* "C MIN", "F#DOR" */
+        snprintf(label, sizeof(label), "%-2s%s", note_names[scale_root], scales[scale].label);
+        put_span(&row, SCALE_SPAN, label, CYD_COLOR_BLACK, CYD_COLOR_CYAN);
+    }
     if (memcmp(&drawn_rows[2], &row, sizeof(row)) != 0) {
         memset(drawn_map, MAP_NOT_DRAWN, sizeof(drawn_map)); /* the row wipes the map */
     }
@@ -465,11 +511,11 @@ static uint16_t key_color(int key, uint8_t state)
     if (state & KEY_LOOP) {
         return keys[key].black ? loop_black : loop_white;
     }
-    return keys[key].black ? COLOR_BLACK_KEY : COLOR_WHITE_KEY;
+    if (keys[key].black) {
+        return COLOR_BLACK_KEY;
+    }
+    return in_scale(base_note + key) ? COLOR_WHITE_KEY : COLOR_WHITE_KEY_OUT;
 }
-
-static const char *const note_names[12] = {"C", "C#", "D", "D#", "E", "F",
-                                           "F#", "G", "G#", "A", "A#", "B"};
 
 /* The key's note name: with its octave on a white key ("C4"), without on
    a black one ("C#"), which is too narrow for three letters. */
@@ -491,7 +537,25 @@ static uint16_t label_color(int key, uint8_t state)
     if (base_note + key == 60) {
         return CYD_COLOR_RED; /* middle C, to find your place */
     }
+    if (!in_scale(base_note + key)) {
+        return keys[key].black ? cyd_rgb(75, 75, 75) : cyd_rgb(45, 45, 45);
+    }
     return keys[key].black ? cyd_rgb(170, 170, 170) : cyd_rgb(90, 90, 90);
+}
+
+/* Marks a key in the scale, above its name: a wide orange bar on the
+   root, a short green one on the rest. */
+static void draw_scale_mark(int key, int bottom)
+{
+    int note = base_note + key;
+    if (scale == ALL_NOTES || !in_scale(note)) {
+        return;
+    }
+    bool root = note % 12 == scale_root;
+    int width = root ? 26 : 12;
+    ESP_ERROR_CHECK(cyd_fill_rect(keys[key].x + (keys[key].width - width) / 2,
+                                  bottom - CYD_SMALL_FONT_HEIGHT - 22, width, 8,
+                                  root ? cyd_rgb(255, 110, 0) : cyd_rgb(0, 160, 90)));
 }
 
 static void draw_label(int key, int bottom)
@@ -503,6 +567,7 @@ static void draw_label(int key, int bottom)
     ESP_ERROR_CHECK(cyd_draw_small_text(keys[key].x + (keys[key].width - width) / 2,
                                         bottom - CYD_SMALL_FONT_HEIGHT - 8, label,
                                         label_color(key, state), key_color(key, state)));
+    draw_scale_mark(key, bottom);
 }
 
 static void draw_black(int key)
@@ -1143,6 +1208,141 @@ static void run_tone(QueueHandle_t touch_queue)
     audio_all_notes_off();
 }
 
+/* ---- Scale picker --------------------------------------------------------- */
+
+/* The root, the scale, and whether the keys outside it still play, with
+   the scale's notes named at the bottom. Notes already in the loop play
+   whatever the scale. */
+#define PICK_ROOT_ROW 2 /* two rows of six */
+#define PICK_ROOTS_PER_ROW 6
+#define PICK_SCALE_ROW 5 /* two scales a row */
+#define PICK_SCALE_ROWS ((SCALES + 1) / 2)
+#define PICK_OTHERS_ROW 9
+#define PICK_NOTES_ROW 11
+static const span_t PICK_TITLE_SPAN = {0, 21};
+static const span_t PICK_BACK_SPAN = {22, 4};
+
+static span_t root_span(int column)
+{
+    return (span_t){1 + 4 * column, 3};
+}
+
+static span_t scale_span(int column)
+{
+    return (span_t){13 * column, 12};
+}
+
+static void draw_scale_picker(void)
+{
+    char line[COLUMNS + 1];
+    row_t row;
+    clear_row(&row);
+    if (scale == ALL_NOTES) {
+        snprintf(line, sizeof(line), "SCALE: %s", scales[scale].name);
+    } else {
+        snprintf(line, sizeof(line), "SCALE: %s %s", note_names[scale_root], scales[scale].name);
+    }
+    put_span(&row, PICK_TITLE_SPAN, line, CYD_COLOR_BLACK, CYD_COLOR_YELLOW);
+    put_span(&row, PICK_BACK_SPAN, "BACK", CYD_COLOR_WHITE, CYD_COLOR_BUTTON);
+    ESP_ERROR_CHECK(cyd_draw_cells(0, row.text, row.fg, row.bg));
+
+    ESP_ERROR_CHECK(cyd_text_row(PICK_ROOT_ROW - 1, CYD_COLOR_GRAY, CYD_COLOR_BLACK, " ROOT"));
+    for (int r = 0; r < 12 / PICK_ROOTS_PER_ROW; ++r) {
+        clear_row(&row);
+        for (int c = 0; c < PICK_ROOTS_PER_ROW; ++c) {
+            int root = r * PICK_ROOTS_PER_ROW + c;
+            bool chosen = root == scale_root && scale != ALL_NOTES;
+            put_span(&row, root_span(c), note_names[root], chosen ? CYD_COLOR_BLACK : CYD_COLOR_WHITE,
+                     chosen ? CYD_COLOR_CYAN : CYD_COLOR_BUTTON);
+        }
+        ESP_ERROR_CHECK(cyd_draw_cells(PICK_ROOT_ROW + r, row.text, row.fg, row.bg));
+    }
+
+    ESP_ERROR_CHECK(cyd_text_row(PICK_SCALE_ROW - 1, CYD_COLOR_GRAY, CYD_COLOR_BLACK, " SCALE"));
+    for (int r = 0; r < PICK_SCALE_ROWS; ++r) {
+        clear_row(&row);
+        for (int c = 0; c < 2 && 2 * r + c < SCALES; ++c) {
+            bool chosen = 2 * r + c == scale;
+            put_span(&row, scale_span(c), scales[2 * r + c].name,
+                     chosen ? CYD_COLOR_BLACK : CYD_COLOR_WHITE,
+                     chosen ? CYD_COLOR_CYAN : CYD_COLOR_BUTTON);
+        }
+        ESP_ERROR_CHECK(cyd_draw_cells(PICK_SCALE_ROW + r, row.text, row.fg, row.bg));
+    }
+
+    snprintf(line, sizeof(line), " OTHER KEYS   %s", others_play ? "PLAY TOO" : "SILENT");
+    ESP_ERROR_CHECK(cyd_text_row(PICK_OTHERS_ROW,
+                                 scale == ALL_NOTES ? CYD_COLOR_GRAY : CYD_COLOR_WHITE,
+                                 CYD_COLOR_BUTTON, line));
+
+    /* Seven notes with five sharps (B major) just fit. */
+    int length = snprintf(line, sizeof(line), " NOTES");
+    for (int step = 0; step < 12 && scale != ALL_NOTES; ++step) {
+        int note = (scale_root + step) % 12;
+        if (in_scale(note) && length < (int)sizeof(line)) {
+            length += snprintf(line + length, sizeof(line) - (size_t)length, " %s", note_names[note]);
+        }
+    }
+    ESP_ERROR_CHECK(cyd_text_row(PICK_NOTES_ROW, CYD_COLOR_YELLOW, CYD_COLOR_BLACK,
+                                 scale == ALL_NOTES ? " EVERY KEY PLAYS" : line));
+
+    /* Lines between the rows of buttons, which touch. */
+    for (int r = 1; r < 12 / PICK_ROOTS_PER_ROW; ++r) {
+        ESP_ERROR_CHECK(cyd_fill_rect(0, (PICK_ROOT_ROW + r) * FH - 1, CYD_LCD_WIDTH, 3, CYD_COLOR_BLACK));
+    }
+    for (int r = 1; r < PICK_SCALE_ROWS; ++r) {
+        ESP_ERROR_CHECK(cyd_fill_rect(0, (PICK_SCALE_ROW + r) * FH - 1, CYD_LCD_WIDTH, 3, CYD_COLOR_BLACK));
+    }
+}
+
+/* Runs until BACK. The keys must not be live. */
+static void run_scale_picker(QueueHandle_t touch_queue)
+{
+    ESP_ERROR_CHECK(cyd_fill_rect(0, 0, CYD_LCD_WIDTH, CYD_LCD_HEIGHT, CYD_COLOR_BLACK));
+    draw_scale_picker();
+    xQueueReset(touch_queue);
+    while (true) {
+        cyd_touch_point_t point;
+        if (xQueueReceive(touch_queue, &point, pdMS_TO_TICKS(50)) != pdTRUE) {
+            if (music_out_check_lost()) {
+                speaker_lost_notice = true;
+            }
+            save_tempo_when_settled();
+            looper_state_t state;
+            looper_get_state(&state);
+            take_heard_notes(&state);
+            continue;
+        }
+        int row = point.y / FH;
+        int column = point.x / FW;
+        if (row == 0 && in_span(PICK_BACK_SPAN, column)) {
+            return;
+        }
+        if (row >= PICK_ROOT_ROW && row < PICK_ROOT_ROW + 12 / PICK_ROOTS_PER_ROW) {
+            for (int c = 0; c < PICK_ROOTS_PER_ROW; ++c) {
+                if (in_span(root_span(c), column)) {
+                    scale_root = (row - PICK_ROOT_ROW) * PICK_ROOTS_PER_ROW + c;
+                    if (scale == ALL_NOTES) {
+                        scale = ALL_NOTES + 1; /* a root means a scale: major, until picked */
+                    }
+                }
+            }
+        } else if (row >= PICK_SCALE_ROW && row < PICK_SCALE_ROW + PICK_SCALE_ROWS) {
+            for (int c = 0; c < 2; ++c) {
+                int picked = 2 * (row - PICK_SCALE_ROW) + c;
+                if (picked < SCALES && in_span(scale_span(c), column)) {
+                    scale = picked;
+                }
+            }
+        } else if (row == PICK_OTHERS_ROW && scale != ALL_NOTES) {
+            others_play = !others_play;
+        } else {
+            continue;
+        }
+        draw_scale_picker();
+    }
+}
+
 /* The keys: fast multi-finger touch, played by on_fingers. */
 static void enter_keys(QueueHandle_t touch_queue)
 {
@@ -1200,6 +1400,12 @@ void ui_run(QueueHandle_t touch_queue)
             if (row == 0 && in_span(MENU_SPAN, column)) {
                 leave_keys();
                 run_menu(touch_queue);
+                enter_keys(touch_queue);
+                break;
+            }
+            if (row == 2 && in_span(SCALE_SPAN, column)) {
+                leave_keys();
+                run_scale_picker(touch_queue);
                 enter_keys(touch_queue);
                 break;
             }

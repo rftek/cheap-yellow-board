@@ -20,7 +20,7 @@ If the speaker drops the session, the keyboard goes silent and the MENU button t
 ```
  PLAY  REC   -  120 +   MET   MENU     transport
  PIANO  C7 GRAND   UNDO  SUS          voice, style, sustain
- OCT -  [.....|==|.........]  OCT +    the 7 octaves; the 2 on the keys lit
+ OC-  [.....|==|.........]  OC+ SCALE  the 7 octaves; the 2 on the keys lit
  BAR 1.3 OF 2  37 NOTES                the loop, as heard
  ============------------------------  loop progress
  |C#| |D#|  |F#| |G#| |A#|  ...        25 keys, C3 to C5,
@@ -35,11 +35,29 @@ If the speaker drops the session, the keyboard goes silent and the MENU button t
 | **MET** | Metronome: a click on every beat while the loop runs, accented on beat 1. |
 | **Voice** (PIANO) | The next voice: PIANO, ORGAN, STRING, SYNTH, PLUCK, BELL, CHIP. The key you hold keeps its sound; new notes use the new one. |
 | **Style** (C7 GRAND) | The next style of that voice. The loop row shows what it is for a moment. Each voice remembers its style. Recorded notes keep the style they were played with, so takes on different pianos layer. Hold it (about half a second) for the style's tone editor (see below); a `~` after the name marks a style with a tone. |
-| **OCT - / OCT +** | Shift the keys an octave down or up, anywhere from C1-C3 to C6-C8. The loop row says which two octaves for a moment. |
-| **Octave map** | All seven octaves, C1 to C8, in miniature between OCT - and OCT +. The two on the keys are bright, with a yellow bar under them, and the rest are dim. Loop notes light blue on it wherever they are, so a bass line recorded two octaves down still shows. Tap an octave on the map to put it at the left of the keys. |
+| **OC- / OC+** | Shift the keys an octave down or up, anywhere from C1-C3 to C6-C8. The loop row says which two octaves for a moment. |
+| **Octave map** | All seven octaves, C1 to C8, in miniature between OC- and OC+. The two on the keys are bright, with a yellow bar under them, and the rest are dim. Loop notes light blue on it wherever they are, so a bass line recorded two octaves down still shows. Tap an octave on the map to put it at the left of the keys. |
+| **SCALE** | Picks a scale for the keys (see below). The button then shows it, as in C MIN. |
 | **UNDO** | Removes the last take. |
 | **SUS** | The sustain pedal, latched: notes ring on after you lift until you tap SUS again. Recorded notes keep the length you heard. |
 | **Keys** | Play with up to five fingers at once (the GT911's limit). Slide a finger along the keys for a glissando. A key lights in the voice's color under your finger, and in blue while the loop plays it, at the moment the speaker does. Every key shows its note: white keys with the octave (C4), black keys without (C#), which are too narrow for three letters. Middle C's label is red. |
+
+### Scale
+
+The keys start out chromatic: all 12 notes play. **SCALE** opens a page to pick a root, C to B, and a scale:
+
+| Scale | On C |
+|---|---|
+| ALL NOTES | every key, unmarked |
+| MAJOR | C D E F G A B |
+| MINOR (natural) | C D D# F G G# A# |
+| DORIAN | C D D# F G A A# |
+| BLUES | C D# F F# G A# |
+
+- The scale's keys get a green mark, and the root a wider orange one. The other keys dim and go silent, so a solo can't hit a wrong note. Tap **OTHER KEYS** to have them play too, still dimmed.
+- A finger can slide across a silent key and sounds again on the next one in the scale.
+- The loop isn't changed: notes already in it play whatever the scale is.
+- The scale isn't saved across power cycles.
 
 ### Style tone: filter, EQ and level
 
